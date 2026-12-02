@@ -1,0 +1,64 @@
+name: 检查提交信息
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+  pull_request:
+
+jobs:
+  commit-message:
+    runs-on: ubuntu-latest
+    name: 检查提交信息
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          # 需要完整历史，才能取到推送前的基线提交
+          fetch-depth: 0
+
+      - name: 配置 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 自测语法检查器
+        run: node scripts/check-grammar.mjs
+
+      - name: 检查本次提交
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -uo pipefail
+
+          # 确定待检查的提交集合，避免因历史中既有的老提交而失败
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_REF" ]; then
+            git fetch --no-tags origin "refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+            commits="$(git log --no-merges --format=%H "refs/remotes/origin/$BASE_REF..$SHA")"
+            echo "检查范围：origin/$BASE_REF..$SHA"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            commits="$(git log --no-merges --format=%H "$BEFORE..$SHA")"
+            echo "检查范围：$BEFORE..$SHA"
+          else
+            commits="$(git log -1 --no-merges --format=%H "$SHA")"
+            echo "检查范围：仅 $SHA"
+          fi
+
+          failed=0
+          while IFS= read -r sha; do
+            [ -n "$sha" ] || continue
+            if ! git log -1 --format=%B "$sha" | node scripts/check-grammar.mjs --stdin; then
+              echo "::error::提交 $sha 的提交信息不符合规范"
+              failed=1
+            fi
+          done < <(printf '%s\n' "$commits")
+
+          if [ "$failed" -ne 0 ]; then
+            echo "错误：存在不符合规范的提交信息"
+            exit 1
+          fi
+          echo "提交信息检查通过"

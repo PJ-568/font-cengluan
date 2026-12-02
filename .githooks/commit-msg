@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# commit-msg 钩子：检查提交信息（语法 + 排版）
+# 1. 语法检查：scripts/check-grammar.mjs（基于 git-commit-regulation 规范）
+# 2. 排版检查：autocorrect --lint（汉字与英文、数字、符号间空格）
+# 启用：git config core.hooksPath .githooks
+# 可绕过：git commit --no-verify（远程 CI 的 check.yml 不可绕过）
+
+# 当前钩子所在目录 | Current Hook Directory
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# 1. 语法检查，并取回按 git 注释规则清理后的提交信息
+#    check-grammar 负责剔除注释行、scissors 线及其后内容，并处理 BOM 与 CRLF
+cleaned="$(node "$HOOK_DIR/../scripts/check-grammar.mjs" --file "$1" --print-clean)" || exit $?
+if [ -z "$cleaned" ]; then
+  echo "错误：提交信息为空" >&2
+  exit 1
+fi
+
+# 2. 排版检查（未安装 autocorrect 时跳过，语法检查仍生效）
+if command -v autocorrect > /dev/null 2>&1; then
+  if ! printf '%s\n' "$cleaned" | autocorrect --lint --stdin; then
+    echo "错误：提交信息排版不符合 AutoCorrect 规则（汉字与英文、数字、符号间应留空格）" >&2
+    echo "提示：运行 autocorrect --fix <文件> 或手动调整后重试" >&2
+    exit 1
+  fi
+fi
+exit 0

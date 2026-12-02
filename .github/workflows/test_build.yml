@@ -2,9 +2,10 @@ name: 【测试】构建字体
 
 on:
   workflow_dispatch:
-  # push:
-  #   branches:
-  #     - master
+  pull_request:
+  push:
+    branches:
+      - master
 
 jobs:
   test-build:
@@ -32,6 +33,20 @@ jobs:
         run: |
           # 运行构建脚本
           bash build.bash
+
+      - name: 验证字体产物
+        run: |
+          # 校验 PSF2 头部、字形数量、Unicode 映射与几何指标
+          python3 test/test_font.py
+          python3 scripts/font_metrics.py output/cengluan.psf output/cengluan-tall.psf
+
+      - name: 生成预览并校验布局
+        run: |
+          # 预览图会逐行检查行块不重叠、不越界，防止出现「有墨但糊成一条」的回归
+          python3 scripts/preview_font.py output/cengluan.psf output/preview-square.png
+          python3 scripts/preview_font.py output/cengluan-tall.psf output/preview-tall.png
+          python3 scripts/preview_font.py output/cengluan-legacy.psf output/preview-legacy.png
+          python3 scripts/preview_font.py output/cengluan-legacy-wide.psf output/preview-legacy-wide.png
 
       - name: Upload artifact
         if: (cancelled() || failure() || success())
